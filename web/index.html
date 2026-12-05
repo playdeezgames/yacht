@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Yacht</title>
+<style>
+	:root { color-scheme: dark; }
+	html, body { margin: 0; height: 100%; background: #00301a; color: #8fb8a0; overflow: hidden; font: 11px/1.4 sans-serif; }
+	body { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+	#stage { flex: 1 1 auto; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
+	canvas { background: #008040; touch-action: none; display: block; outline: none; }
+	footer { flex: 0 0 auto; margin: 4px 16px 6px; text-align: center; max-width: 90vw; }
+	footer a { color: #b8d8c4; }
+	#log { position: fixed; left: 0; bottom: 0; color: #ccc; font: 12px monospace; white-space: pre; pointer-events: none; }
+	@font-face { font-family: "Tangerine"; src: url("fonts/Tangerine_Bold.ttf") format("truetype"); font-weight: bold; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="screen" width="640" height="480" tabindex="0"></canvas></div>
+<footer id="footer">
+	Yacht by TheGrumpyGameDev (Defold, February 2020). Rebuilt in Odin and WebAssembly in December 2026 by an AI agent (Claude Code) at the author's direction.
+	Click the dice to keep them; or 1 to 5 keep, R rolls, S scores, Up and Down choose, Enter commits, M mutes.
+	Dice by Delapouite (game-icons.net, CC BY 3.0). Music: "Un coin loin du monde" by Komiku. Dice sound: "Dice Rolling" by glenrj (freesound.org, CC BY-NC 4.0). Font: Tangerine by Toshi Omagari (OFL).<span class="ll-only" hidden> Feedback by LootLocker.</span>
+	<br><span class="ll-only" hidden><a href="#" id="feedback-link">Send feedback</a> &middot; </span><a href="https://thegrumpygamedev.itch.io/">itch.io</a> &middot; <a href="https://playdeezgames.github.io/oeuvre-of-splorr/">more games</a>
+</footer>
+<pre id="log"></pre>
+<script src="odin.js"></script>
+<script src="lootlocker.js"></script>
+<script>
+// Feedback (the shared SPLORR!! LootLocker shim's form, splorr/Tech/LootLocker.md in the vault). The link
+// stays hidden while LL_KEY is empty: this game has no LootLocker game yet (creating one is the author's call).
+const LL_DOMAIN = "";
+const LL_KEY = "";
+const feedback = LL_KEY ? LootLocker({
+	domain: LL_DOMAIN,
+	key: LL_KEY,
+	version: "1.0.0",
+	idKey: "yacht:ll-player",
+}).feedbackDialog({ game: "Yacht" }) : null;
+if (feedback) {
+	document.querySelectorAll(".ll-only").forEach((el) => { el.hidden = false; });
+	document.getElementById("feedback-link").addEventListener("click", (e) => { e.preventDefault(); feedback.open(); });
+}
+</script>
+<script>
+(function () {
+	"use strict";
+	const W = 640, H = 480;
+	// Order must match `Image` in odin/game/ui.odin.
+	const IMAGE_FILES = ["background", "fade", "die-one", "die-two", "die-three", "die-four", "die-five", "die-six",
+		"keep", "diehover", "yacht", "play", "playhover", "mute", "mutehover", "unmute", "unmutehover",
+		"help", "helphover", "info", "infohover", "stats", "statshover"];
+	// Order must match `Sound` in odin/game/ui.odin.
+	const SOUND_FILES = ["roll"];
+	// Order must match `Key` in odin/game/ui.odin.
+	const KEY = { Enter: 0, Escape: 1, Up: 2, Down: 3, Die1: 4, Die2: 5, Die3: 6, Die4: 7, Die5: 8, Roll: 9, Score: 10, Mute: 11, Help: 12, Info: 13 };
+	const STORE_MUTED = "yacht:muted"; // every itch.io game shares one origin, so keys carry the game's prefix
+
+	const canvas = document.getElementById("screen");
+	const ctx = canvas.getContext("2d");
+	const logEl = document.getElementById("log");
+	const mem = new odin.WasmMemoryInterface();
+	const dec = new TextDecoder();
+	const images = [];
+	let exp = null;
+	let muted = false;
+
+	// ---- audio: the music streams from an <audio> element; the roll sound is a decoded buffer ----
+	const music = new Audio("audio/music.ogg");
+	music.loop = true;
+	let audio = null;
+	const buffers = [];
+	function unlockAudio() {
+		if (!muted && music.paused) { music.play().catch(() => {}); }
+		if (audio) { if (audio.state === "suspended") { audio.resume(); } return; }
+		const AC = window.AudioContext || window.webkitAudioContext;
+		if (!AC) { return; }
+		audio = new AC();
+		SOUND_FILES.forEach((name, i) => {
+			fetch("audio/" + name + ".wav").then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => audio.decodeAudioData(b, res, rej)))
+				.then(buf => { buffers[i] = buf; }).catch(() => {});
+		});
+	}
+	function playSound(i) {
+		const buf = buffers[i];
+		if (muted || !audio || !buf) { return; }
+		const src = audio.createBufferSource();
+		src.buffer = buf;
+		src.connect(audio.destination);
+		src.start();
+	}
+	function setMuted(m) {
+		muted = m;
+		music.muted = m;
+		if (m) { music.pause(); } else if (audio) { music.play().catch(() => {}); }
+	}
+
+	function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+	function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } }
+
+	function rgb(r, g, b) { return "rgb(" + Math.round(r * 255) + "," + Math.round(g * 255) + "," + Math.round(b * 255) + ")"; }
+
+	const imports = {
+		env: {
+			draw_image(id, x, y, w, h, alpha) {
+				if (id === 0) { beginFrame(); } // the background is always the first thing drawn in a frame
+				const img = images[id];
+				if (!img) { return; }
+				ctx.globalAlpha = alpha;
+				ctx.drawImage(img, x - w / 2, y - h / 2, w, h);
+				ctx.globalAlpha = 1;
+			},
+			draw_text(ptr, len, x, y, w, size, r, g, b) {
+				const s = dec.decode(new Uint8Array(mem.memory.buffer, ptr, len));
+				ctx.font = "bold " + size + "px Tangerine, serif";
+				ctx.fillStyle = rgb(r, g, b);
+				ctx.fillText(s, x, y);
+			},
+			play_sound(id) { playSound(id); },
+			set_muted(m) { setMuted(m !== 0); },
+			load_muted() { const v = lsGet(STORE_MUTED); return v === null ? -1 : (v === "1" ? 1 : 0); },
+			save_muted(m) { lsSet(STORE_MUTED, m ? "1" : "0"); },
+			entropy() { return Math.random(); },
+		},
+	};
+
+	// ---- drawing: a sharp backing store at the device's pixel ratio, scaled to fit the window ----
+	let scale = 1;
+	function fit() {
+		const stage = document.getElementById("stage");
+		const css = Math.max(0.25, Math.min(stage.clientWidth / W, stage.clientHeight / H));
+		const dpr = window.devicePixelRatio || 1;
+		canvas.style.width = Math.floor(W * css) + "px";
+		canvas.style.height = Math.floor(H * css) + "px";
+		canvas.width = Math.max(1, Math.round(W * css * dpr));
+		canvas.height = Math.max(1, Math.round(H * css * dpr));
+		scale = canvas.width / W;
+	}
+	window.addEventListener("resize", fit);
+	// odin.js runs the frame loop and calls the game's step; the canvas is set up as each frame starts drawing.
+	function beginFrame() {
+		const stage = document.getElementById("stage");
+		if (Math.floor(W * Math.min(stage.clientWidth / W, stage.clientHeight / H)) !== parseInt(canvas.style.width, 10)) { fit(); }
+		ctx.setTransform(scale, 0, 0, scale, 0, 0);
+		ctx.imageSmoothingEnabled = true;
+		ctx.textAlign = "center";
+		ctx.textBaseline = "middle";
+	}
+
+	// ---- input ----
+	function toGame(e) {
+		const r = canvas.getBoundingClientRect();
+		return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
+	}
+	canvas.addEventListener("pointermove", e => { if (exp) { const [x, y] = toGame(e); exp.platform_pointer(x, y); } });
+	canvas.addEventListener("pointerleave", () => { if (exp) { exp.platform_pointer(-1, -1); } });
+	canvas.addEventListener("pointerdown", e => {
+		if (e.button !== 0) { return; }
+		e.preventDefault();
+		canvas.focus();
+		unlockAudio();
+		if (exp) { const [x, y] = toGame(e); exp.platform_click(x, y); }
+	});
+	function keyOf(e) {
+		switch (e.key) {
+			case "Enter": case " ": return KEY.Enter;
+			case "Escape": return KEY.Escape;
+			case "ArrowUp": return KEY.Up;
+			case "ArrowDown": return KEY.Down;
+		}
+		switch (e.code) {
+			case "Digit1": case "Numpad1": return KEY.Die1;
+			case "Digit2": case "Numpad2": return KEY.Die2;
+			case "Digit3": case "Numpad3": return KEY.Die3;
+			case "Digit4": case "Numpad4": return KEY.Die4;
+			case "Digit5": case "Numpad5": return KEY.Die5;
+			case "KeyR": return KEY.Roll;
+			case "KeyS": return KEY.Score;
+			case "KeyM": return KEY.Mute;
+			case "KeyH": return KEY.Help;
+			case "KeyI": return KEY.Info;
+			case "KeyW": return KEY.Up;
+		}
+		return -1;
+	}
+	window.addEventListener("keydown", e => {
+		if (feedback && feedback.isOpen) { return; }
+		if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) { return; }
+		const k = keyOf(e);
+		if (k < 0) { return; }
+		e.preventDefault();
+		unlockAudio();
+		if (exp) { exp.platform_key(k); }
+	});
+
+	// ---- start: wait for the art and the font, then run the game ----
+	const loads = IMAGE_FILES.map((name, i) => new Promise((res) => {
+		const img = new Image();
+		img.onload = () => { images[i] = img; res(); };
+		img.onerror = () => res();
+		img.src = "img/" + name + ".png";
+	}));
+	if (document.fonts && document.fonts.load) { loads.push(document.fonts.load("bold 30px Tangerine").catch(() => {})); }
+	fit();
+	Promise.all(loads).then(() => odin.runWasm("game.wasm", null, imports, mem)).then(() => {
+		exp = mem.exports;
+		canvas.focus();
+	}).catch(err => { logEl.textContent = "failed to start: " + err; });
+})();
+</script>
+</body>
+</html>

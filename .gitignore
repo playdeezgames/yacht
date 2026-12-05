@@ -1,0 +1,3 @@
+# Odin/wasm port
+build/
+.claude/settings.local.json
