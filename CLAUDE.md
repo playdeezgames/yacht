@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## State of the repo
 
-Yacht (February 2020) was a Defold (Lua) dice game. **It now has an Odin / `js_wasm32` port in `odin/`, `web/` and `tools/`, which is the live code** (ported December 5, 2026). The Defold project (`Yacht/`), the 2020 screenshot and a printed scoresheet used as a reference were removed after the port; they are in git history: `git show c19a6ab:Yacht/...` (the last commit that has them). Do not bring them back. Do not describe the game's deliberate design as a problem. `QUIRKS.md` lists what was kept from the original (including its large-straight rule) and what changed.
+Yacht (February 2020) was a Defold (Lua) dice game. **It now has an Odin / `js_wasm32` port in `odin/`, `web/` and `tools/`, which is the live code** (ported December 5, 2026). The Defold project (`Yacht/`), the 2020 screenshot and a printed scoresheet used as a reference were removed after the port; they are in git history: `git show c19a6ab:Yacht/...` (c19a6ab is the last Defold-era commit). Do not bring them back. Do not describe the game's deliberate design as a problem. `QUIRKS.md` lists what was kept from the original (including its large-straight rule) and what changed.
 
 The user's knowledge base is the BOK at `/home/yermom/git/bok-of-splorr/splorr` (read `Home.md` first; this game's note is `Games/Yacht.md`). Relevant notes: `Tech/Odin wasm recipe.md`, `Tech/Release standard.md`, `Tech/Shipping to itch.io.md`, `Tech/GitHub Pages.md`, `Tech/LootLocker.md`, `Gotchas.md`.
 

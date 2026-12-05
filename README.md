@@ -28,7 +28,7 @@ tools/make_shots.sh         # assets/screenshots/ through headless Chrome (tools
 python3 tools/make_cover.py # assets/cover.png
 ```
 
-The Defold original is in git history: `git show c19a6ab:Yacht/game/state.lua` (c19a6ab is the last commit with the Defold project).
+The Defold original is in git history: `git show c19a6ab:Yacht/game/state.lua` (c19a6ab is the last Defold-era commit).
 
 # Credits
 
